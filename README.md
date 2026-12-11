@@ -1,5 +1,14 @@
 # Claude Desktop on macOS 12 Monterey
 
+[![Release](https://img.shields.io/github/v/release/ivdezine/claude-desktop-monterey-rebuild?style=flat-square)](https://github.com/ivdezine/claude-desktop-monterey-rebuild/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![macOS 12 Monterey](https://img.shields.io/badge/macOS-12%20Monterey-000000?style=flat-square&logo=apple&logoColor=white)](#requirements)
+[![Intel & Apple Silicon](https://img.shields.io/badge/arch-x64%20%7C%20arm64-lightgrey?style=flat-square)](#tested-on)
+[![Electron 43](https://img.shields.io/badge/Electron-43.x-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/blog/electron-43-0)
+[![Shell](https://img.shields.io/badge/shell-bash-4EAA25?style=flat-square&logo=gnubash&logoColor=white)](build-claude-monterey.sh)
+[![Unofficial](https://img.shields.io/badge/status-unofficial-orange?style=flat-square)](#claude-desktop-on-macos-12-monterey)
+[![Last commit](https://img.shields.io/github/last-commit/ivdezine/claude-desktop-monterey-rebuild?style=flat-square)](https://github.com/ivdezine/claude-desktop-monterey-rebuild/commits/main)
+
 Run the **current** Claude Desktop release on macOS 12 Monterey, which Anthropic
 no longer supports. A single script rebuilds the official app on an older
 Electron runtime that still works on Monterey.
@@ -73,6 +82,14 @@ cd claude-desktop-monterey-rebuild
 
 ./build-claude-monterey.sh --check      # compare installed vs available versions, downloads nothing
 ./build-claude-monterey.sh --install    # build and install /Applications/Claude-Monterey.app
+```
+
+Or grab just the script from the
+[latest release](https://github.com/ivdezine/claude-desktop-monterey-rebuild/releases/latest):
+
+```bash
+curl -fsSLO https://github.com/ivdezine/claude-desktop-monterey-rebuild/releases/latest/download/build-claude-monterey.sh
+chmod +x build-claude-monterey.sh && ./build-claude-monterey.sh --install
 ```
 
 Then quit the old `Claude.app` (Cmd+Q) and open **Claude-Monterey**. The first
