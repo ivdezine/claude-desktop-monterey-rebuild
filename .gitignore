@@ -1,0 +1,13 @@
+# Build outputs and downloads. These contain Anthropic's and Electron's binaries
+# and must never be committed or redistributed.
+cache/
+shim/
+app-src/
+electron-x/
+claude-x/
+*.app/
+Claude-orig.app/
+*.zip
+*.node
+*.dylib
+.DS_Store
