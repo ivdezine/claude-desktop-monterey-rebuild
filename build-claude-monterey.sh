@@ -30,7 +30,13 @@
 #   ./build-claude-monterey.sh --check            # show installed vs available versions, no downloads
 #   ./build-claude-monterey.sh                    # build ~/claude-monterey/Claude-Monterey.app (no install)
 #   ./build-claude-monterey.sh --install          # build and install to /Applications/Claude-Monterey.app
+#   ./build-claude-monterey.sh --install-only     # install the last build (quits the running app first, relaunches after)
 #   SRC_APP=/Volumes/Claude/Claude.app ./build-claude-monterey.sh --install   # use a .dmg you downloaded instead
+#
+# The rebuilt app never updates itself (see step 4), so run --check now and
+# then and re-run --install when a newer release is listed. Building works
+# while Claude-Monterey is running; only the install step needs it closed, and
+# it will quit the app for you and relaunch it afterwards.
 #
 # Env overrides: ELECTRON_VERSION (default 43.9.2), WORKDIR (default ~/claude-monterey), SRC_APP
 #
@@ -43,11 +49,12 @@ WORKDIR="${WORKDIR:-$HOME/claude-monterey}"
 BUNDLE_ID="com.anthropic.claudefordesktop.monterey"
 APP_NAME="Claude-Monterey"
 OUT="$WORKDIR/$APP_NAME.app"
-INSTALL=0; CHECK=0
+INSTALL=0; CHECK=0; INSTALL_ONLY=0
 for a in "$@"; do
   case "$a" in
-    --install) INSTALL=1 ;;
-    --check)   CHECK=1 ;;
+    --install)      INSTALL=1 ;;
+    --install-only) INSTALL=1; INSTALL_ONLY=1 ;;
+    --check)        CHECK=1 ;;
     -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) echo "unknown arg: $a"; exit 1 ;;
   esac
@@ -68,7 +75,9 @@ for t in node npx curl unzip codesign python3 shasum /usr/libexec/PlistBuddy; do
 # report os_version=13.0.0 so the server tells us what Ventura users get.
 # ---------------------------------------------------------------------------
 UPDATE_API="https://api.anthropic.com/api/desktop/darwin/$ARCH/squirrel/update?device_id=monterey-rebuild&version=0.0.0&os_version=13.0.0"
-FEED_JSON="$(curl -fsSL -m 30 "$UPDATE_API")"
+FEED_JSON=""
+for i in 1 2 3 4 5; do FEED_JSON="$(curl -fsSL -m 30 "$UPDATE_API" 2>/dev/null)" && break; echo "update API not reachable (attempt $i/5), retrying..."; sleep 5; done
+[ -n "$FEED_JSON" ] || { echo "Could not reach the update API. Check your connection, or download the DMG from https://claude.com/download and run with SRC_APP=/Volumes/Claude/Claude.app"; exit 1; }
 read -r LATEST_VERSION LATEST_URL LATEST_SHA LATEST_SIZE < <(python3 - "$FEED_JSON" <<'PY'
 import json,sys
 d=json.loads(sys.argv[1]); u=d["releases"][0]["updateTo"]
@@ -84,9 +93,23 @@ echo "Latest release for macOS 13+  : $LATEST_VERSION  ($((LATEST_SIZE/1024/1024
 echo "Electron runtime to use       : $ELECTRON_VERSION ($ARCH)"
 [ "$CHECK" = 1 ] && exit 0
 
-if pgrep -f "$APP_NAME.app/Contents/MacOS" >/dev/null; then
-  echo "Quit $APP_NAME first (Cmd+Q), then re-run."; exit 1
-fi
+install_app() {
+  [ -d "$OUT" ] || { echo "Nothing to install: $OUT does not exist. Run a build first."; exit 1; }
+  if pgrep -f "$APP_NAME.app/Contents/MacOS" >/dev/null; then
+    echo "Quitting $APP_NAME..."
+    osascript -e "tell application \"$APP_NAME\" to quit" >/dev/null 2>&1 || true
+    for i in $(seq 1 30); do pgrep -f "$APP_NAME.app/Contents/MacOS" >/dev/null || break; sleep 1; done
+    pgrep -f "$APP_NAME.app/Contents/MacOS" >/dev/null && { echo "$APP_NAME is still running. Quit it (Cmd+Q) and re-run with --install-only."; exit 1; }
+  fi
+  log "Installing to /Applications/$APP_NAME.app"
+  rm -rf "/Applications/$APP_NAME.app" && cp -R "$OUT" /Applications/
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/$APP_NAME.app" >/dev/null 2>&1 || true
+  echo "Installed $(defaults read "/Applications/$APP_NAME.app/Contents/Info.plist" CFBundleShortVersionString). Launching."
+  open -a "$APP_NAME"
+  echo "Note: the official Claude.app shares the same data folder; do not run both at once."
+}
+
+if [ "$INSTALL_ONLY" = 1 ]; then install_app; exit 0; fi
 
 mkdir -p "$WORKDIR/cache"; cd "$WORKDIR"
 
@@ -101,7 +124,7 @@ else
   CZIP="cache/Claude-$LATEST_VERSION-$ARCH.zip"
   if [ ! -f "$CZIP" ] || ! echo "$LATEST_SHA  $CZIP" | shasum -a 256 -c --status; then
     log "Downloading Claude $LATEST_VERSION from downloads.claude.ai"
-    curl -fL --retry 3 -o "$CZIP" "$LATEST_URL"
+    curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o "$CZIP" "$LATEST_URL"
   fi
   log "Verifying Claude zip SHA-256"
   echo "$LATEST_SHA  $CZIP" | shasum -a 256 -c
@@ -118,8 +141,8 @@ echo "Source Claude $SRC_VERSION (declares LSMinimumSystemVersion $SRC_MINOS)"
 # ---------------------------------------------------------------------------
 EBASE="https://github.com/electron/electron/releases/download/v$ELECTRON_VERSION"
 EZIP="cache/electron-v$ELECTRON_VERSION-darwin-$ARCH.zip"
-[ -f "$EZIP" ] || { log "Downloading Electron $ELECTRON_VERSION"; curl -fL --retry 3 -o "$EZIP" "$EBASE/electron-v$ELECTRON_VERSION-darwin-$ARCH.zip"; }
-curl -fsSL -o cache/SHASUMS256-$ELECTRON_VERSION.txt "$EBASE/SHASUMS256.txt"
+[ -f "$EZIP" ] || { log "Downloading Electron $ELECTRON_VERSION"; curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o "$EZIP" "$EBASE/electron-v$ELECTRON_VERSION-darwin-$ARCH.zip"; }
+curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o cache/SHASUMS256-$ELECTRON_VERSION.txt "$EBASE/SHASUMS256.txt"
 log "Verifying Electron zip SHA-256"
 EXPECTED="$(grep " \*electron-v$ELECTRON_VERSION-darwin-$ARCH.zip" "cache/SHASUMS256-$ELECTRON_VERSION.txt" | cut -d' ' -f1)"
 ACTUAL="$(shasum -a 256 "$EZIP" | cut -d' ' -f1)"
@@ -141,23 +164,40 @@ done
 [ -d "$O/Helpers" ] && cp -R "$O/Helpers" "$M/Helpers"
 
 # ---------------------------------------------------------------------------
-# 4. Patch the updater off. The anchor below is the enterprise-policy branch
-#    that already exists in Claude's updater; we make it unconditional.
+# 4. Patch the updater off. Every read of the "auto-updates disabled by
+#    enterprise policy" setting inside the desktop-updater module is made to
+#    return true. Other readers of that setting (Claude Code CLI updates,
+#    extension updates, status readouts) are deliberately left alone.
 # ---------------------------------------------------------------------------
 log "Patching auto-updater"
 rm -rf app-src && npx --yes @electron/asar extract "$M/Resources/app.asar" app-src
 node - <<'JS'
-const fs = require("fs"), path = require("path");
-const dir = "app-src/.vite/build"; let n = 0;
-// Anchor on the clause itself, not the surrounding `if(`: newer builds fold it into a larger condition.
-const re = /\.autoUpdate\.disabled\)\{(\w+)\.info\("\[updater\] Auto-updates disabled by enterprise policy"\)/g;
-for (const f of fs.readdirSync(dir).filter(f => f.endsWith(".js"))) {
-  const p = path.join(dir, f); let s = fs.readFileSync(p, "utf8");
-  const hits = (s.match(re) || []).length;
-  if (hits) { s = s.replace(re, '.autoUpdate.disabled||!0){$1.info("[updater] Auto-updates disabled (Monterey rebuild)")'); fs.writeFileSync(p, s); n += hits; }
+// Disable Claude Desktop's own auto-updater by making every `<cfg>().autoUpdate.disabled` read inside the
+// desktop-updater module evaluate true. Scope: the densest cluster of "[updater]" log strings in each
+// file (the updater module), so the Claude Code CLI updater, extension updater and policy readouts that
+// live elsewhere in the bundle are left alone.
+const fs=require("fs"),path=require("path");
+const dir="app-src/.vite/build", apply=true; let total=0;
+const re=/(\w+\(\))\.autoUpdate\.disabled(?![\w.])/g;
+for (const f of fs.readdirSync(dir).filter(f=>f.endsWith(".js"))) {
+  const p=path.join(dir,f); let s=fs.readFileSync(p,"utf8");
+  if (!s.includes("[updater] App is installed")) continue;
+  const marks=[...s.matchAll(/\[updater\]/g)].map(m=>m.index).sort((a,b)=>a-b);
+  const clusters=[[marks[0]]];
+  for (let i=1;i<marks.length;i++) (marks[i]-marks[i-1]>100000) ? clusters.push([marks[i]]) : clusters[clusters.length-1].push(marks[i]);
+  const best=clusters.reduce((a,b)=>b.length>a.length?b:a);
+  const lo=best[0]-20000, hi=best[best.length-1]+20000;
+  let n=0, skipped=[];
+  s=s.replace(re,(m,fn,off)=>{
+    if (off<lo||off>hi||s.slice(off,off+200).includes("CCD-autoupdate")) { skipped.push(off); return m; }
+    n++; return `(${fn}.autoUpdate.disabled||!0)`;
+  });
+  console.log(`${f}: updater module ~${lo+20000}..${hi-20000} (${best.length} log sites); patched ${n}, left alone ${skipped.length} [${skipped.join(",")}]`);
+  if (apply&&n) fs.writeFileSync(p,s);
+  total+=n;
 }
-if (n < 1) { console.error("Updater patch matched 0 times. Anthropic changed the updater code; the anchor regex needs updating."); process.exit(2); }
-console.log(`updater patch applied at ${n} site(s)`);
+if (total<1) { console.error("Updater patch matched nothing. Anthropic changed the updater code; patch.js needs updating."); process.exit(2); }
+console.log((apply?"updater patch applied":"dry run")+` at ${total} site(s)`);
 JS
 # Re-pack keeping the same files outside the archive as the official build does (native .node modules,
 # bundled MCP servers). Without this they get embedded, Electron extracts them to temp files on every
@@ -288,12 +328,7 @@ rm -rf Claude-orig.app
 echo
 echo "Built: $OUT  (Claude $SRC_VERSION on Electron $ELECTRON_VERSION)"
 if [ "$INSTALL" = 1 ]; then
-  log "Installing to /Applications/$APP_NAME.app"
-  rm -rf "/Applications/$APP_NAME.app" && cp -R "$OUT" /Applications/
-  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/$APP_NAME.app" || true
-  echo "Installed. Quit the old Claude.app before launching: open -a $APP_NAME"
-  echo "Both apps share ~/Library/Application Support/Claude; do not run them at the same time."
+  install_app
 else
-  echo "Try it:     open '$OUT'"
-  echo "Install it: re-run with --install"
+  echo "Install it: ./build-claude-monterey.sh --install-only   (quits $APP_NAME if running, swaps, relaunches)"
 fi
