@@ -48,8 +48,9 @@ bundle and does not depend on which Electron major it runs on. The script:
 3. **Moves Claude's code into the Electron 43 shell**: `app.asar`, the
    unpacked native modules, resources and helper binaries.
 4. **Turns the in-app updater off.** Left on, it would reinstall an Electron 44
-   build and break the app. The patch makes the updater's existing
-   "disabled by enterprise policy" branch unconditional.
+   build and break the app. Every place the desktop updater reads its
+   "disabled by enterprise policy" setting is made to read true. Claude Code
+   and extension updates, which live elsewhere, keep working.
 5. **Fixes `Info.plist`**: executable name, a distinct bundle ID, version
    number, `claude://` sign-in URL scheme, and the privacy permission strings
    for microphone, screen recording and so on.
@@ -102,19 +103,28 @@ Keep the old `Claude.app` around for a few days as a fallback, then delete it.
 
 ### Updating
 
-Re-run the install command. The script always fetches whatever is current.
-Your sign-in and history are untouched.
+The rebuilt app **never updates itself**; an automatic update would install an
+Electron 44 build that cannot launch on Monterey, so the in-app updater is
+switched off. When the app tells you updates are unavailable, that is expected.
+To update, re-run the script. It always fetches whatever is current, and your
+sign-in and history are untouched.
 
 ```bash
-./build-claude-monterey.sh --install
+./build-claude-monterey.sh --check      # is there a newer release?
+./build-claude-monterey.sh --install    # build it, quit the running app, swap, relaunch
 ```
+
+Building works while Claude-Monterey is running. Only the final swap needs it
+closed, and the script quits and relaunches it for you. If you built without
+`--install`, finish with `--install-only`.
 
 ### Options
 
 | Variable / flag | Default | Purpose |
 |---|---|---|
 | `--check` | | Print versions and exit |
-| `--install` | | Copy the built app to `/Applications` |
+| `--install` | | Build, then copy to `/Applications` (quits a running Claude-Monterey first, relaunches after) |
+| `--install-only` | | Skip the build and install the last one built |
 | `SRC_APP` | *(download)* | Path to an official `Claude.app` to use instead of downloading, e.g. `/Volumes/Claude/Claude.app` from a mounted DMG |
 | `ELECTRON_VERSION` | `43.9.2` | Electron release to use. Stay on 43.x |
 | `WORKDIR` | `~/claude-monterey` | Build and cache directory |
@@ -145,8 +155,8 @@ run with `SRC_APP=/Volumes/Claude/Claude.app`.
 
 ## Tested on
 
-- MacBook Pro (Intel, x86_64), macOS 12.7.6, Claude 19.9903.1 on Electron
-  43.9.2. Chat, Code tab, sign-in, MCP connectors all working.
+- MacBook Pro (Intel, x86_64), macOS 12.7.6, Claude 19.9903.1 and 20.3155.2 on
+  Electron 43.9.2. Chat, Code tab, sign-in, MCP connectors all working.
 
 Apple Silicon is detected and should work, but has not been tried. Reports
 welcome.
@@ -155,7 +165,7 @@ welcome.
 
 | Symptom | What to do |
 |---|---|
-| `Updater patch matched 0 times` | Anthropic changed the updater code. Open an issue with the Claude version printed by `--check`. |
+| `Updater patch matched nothing` | Anthropic changed the updater code. Open an issue with the Claude version printed by `--check`. |
 | App launches but cannot find its resources | The executable was left named `Electron`. Re-run the script. |
 | Second launch does nothing | An instance is still running: `pkill -f Claude-Monterey.app/Contents` |
 | Sign-in link does nothing | Another app owns `claude://`. Quit the old `Claude.app` and re-run with `--install`. |
